@@ -30,9 +30,15 @@ on:
 permissions:
   contents: write
 
+# Не даём двум сборкам одновременно писать релизы с одним тегом.
+concurrency:
+  group: rootfs-build
+  cancel-in-progress: false
+
 jobs:
   rootfs:
     runs-on: ${{ inputs.runner == 'arm24' && 'ubuntu-24.04-arm' || inputs.runner == 'arm22' && 'ubuntu-22.04-arm' || inputs.runner == 'x86-qemu22' && 'ubuntu-22.04' || 'ubuntu-24.04' }}
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 

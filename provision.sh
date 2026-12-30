@@ -20,6 +20,10 @@
 #   7. /tmp (1777), домашние каталоги XDG и запасной вариант Wayland runtime-dir
 #      (/run/user/<uid>, 0700). Лаунчер всё равно должен экспортировать настоящий
 #      XDG_RUNTIME_DIR и WAYLAND_DISPLAY; см. README.md.
+#   8. Каркас ArchBox (m3-rootfs-v2): статические stand-in заглушки
+#      /usr/lib/archbox-standin/{proc,sys}/... для Tier-1 trap/pathshim,
+#      симлинк /android/storage -> /storage/emulated/0, каталоги
+#      /run/archbox/cgroup и /usr/local/lib. Все заглушки -- только fallback.
 #
 # Каждая строка журнала имеет префикс [provision].
 set -euo pipefail
@@ -32,6 +36,8 @@ PACMAN_CONF_D="/etc/pacman.d/pacman.conf.d"
 # (/etc/pacman.d/hooks — только каталог переопределения HookDir по умолчанию.)
 PACMAN_HOOK="/usr/share/libalpm/hooks/25-systemd-hwdb.hook"
 PROFILE_SNIPPET="/etc/profile.d/10-archbox-xdg.sh"
+# Корень статических stand-in заглушек Tier-1 (см. provision_archbox_skeleton).
+STANDIN_DIR="/usr/lib/archbox-standin"
 
 log() { printf '[provision] %s\n' "$*"; }
 warn() { printf '[provision] WARN: %s\n' "$*" >&2; }
@@ -318,6 +324,98 @@ EOF
     log "ПРИМЕЧАНИЕ: без systemd-logind/seatd композитар работает вложенно/без дисплея через сокет хоста; эта проводка относится к этапу лаунчера и здесь не выполняется"
 }
 
+provision_archbox_skeleton() {
+    # Каркас заглушек ArchBox (m3-rootfs-v2). Идемпотентно.
+    #
+    # $STANDIN_DIR -- статический fallback для Tier-1 identity-trap/pathshim
+    # (modules/m2-trap-tier1): shim повторяет запрос ТОЛЬКО при ENOENT/EACCES
+    # на абсолютном /proc/... или /sys/... пути гостя, подставив префикс
+    # $STANDIN_DIR. Читаемые хостовые /proc и /sys всегда побеждают, поэтому
+    # эти файлы -- запасной вариант на случай отсутствующего на хосте пути,
+    # а НЕ живые данные ядра и не источник правды.
+    local standin="$STANDIN_DIR"
+    log "создаётся каркас archbox-standin в $standin (статические заглушки, не живые данные ядра)"
+    mkdir -p -- "$standin/proc" "$standin/sys/kernel" "$standin/sys/devices/system/cpu"
+
+    write_file_if_changed "$standin/proc/version" 0644 <<'EOF'
+# archbox-standin: static placeholder, not live host kernel data (see README.archbox-standin)
+Linux version 6.6.0-archbox-standin (ArchBox stand-in; not the host kernel version)
+EOF
+    write_file_if_changed "$standin/proc/stat" 0644 <<'EOF'
+# archbox-standin: static placeholder, not live host kernel data (see README.archbox-standin)
+cpu  0 0 0 0 0 0 0 0 0 0
+btime 0
+processes 0
+procs_running 0
+procs_blocked 0
+EOF
+    write_file_if_changed "$standin/proc/uptime" 0644 <<'EOF'
+# archbox-standin: static placeholder, not live host kernel data (see README.archbox-standin)
+0.00 0.00
+EOF
+    write_file_if_changed "$standin/proc/loadavg" 0644 <<'EOF'
+# archbox-standin: static placeholder, not live host kernel data (see README.archbox-standin)
+0.00 0.00 0.00 1/1 1
+EOF
+    write_file_if_changed "$standin/proc/swaps" 0644 <<'EOF'
+# archbox-standin: static placeholder, not live host kernel data (see README.archbox-standin)
+Filename                                Type            Size            Used            Priority
+EOF
+    # Однозначные однострочные файлы без комментария: комментарий стал бы
+    # самим значением для парсера. Их содержимое совпадает с остальной
+    # настройкой гостя (/etc/hostname пишет provision_network_files выше).
+    write_file_if_changed "$standin/sys/kernel/hostname" 0644 <<EOF
+$PROG_USER
+EOF
+    write_file_if_changed "$standin/sys/devices/system/cpu/online" 0644 <<'EOF'
+0
+EOF
+    write_file_if_changed "$standin/README.archbox-standin" 0644 <<'EOF'
+# ArchBox stand-in skeleton (written by provision.sh; regenerated on re-run)
+#
+# Static placeholder files under usr/lib/archbox-standin/, mirroring guest
+# /proc and /sys paths. The Tier-1 loader trap/pathshim retries a guest
+# /proc/... or /sys/... lookup here ONLY after a host ENOENT/EACCES, so a
+# readable host entry always shadows these files. Contents are NOT live
+# kernel data: formats are minimal (zeroed counters, "0.00" load/uptime,
+# no swap areas, hostname = the guest user name, cpu/online = "0").
+# The leading "# archbox-standin:" comment line marks each proc/* file;
+# sys/kernel/hostname and sys/devices/system/cpu/online stay bare because
+# a comment there would become the value itself. Safe to delete this tree;
+# re-running provision.sh recreates it.
+EOF
+    log "каркас archbox-standin готов: $standin/{proc/{version,stat,uptime,loadavg,swaps},sys/kernel/hostname,sys/devices/system/cpu/online}"
+
+    # /android/storage -> /storage/emulated/0 (absolute target stored
+    # verbatim). At runtime the loader trap translates the /android/storage
+    # prefix; a plain guest-side resolution of this link depends on the
+    # launcher mounting Android storage at /storage/emulated/0 in the guest
+    # view. The link in the image is the documented fallback, not the
+    # mechanism -- do not rely on it without the launcher/trap.
+    mkdir -p -- /android
+    if [ -L /android/storage ]; then
+        if [ "$(readlink /android/storage)" = "/storage/emulated/0" ]; then
+            log "без изменений: /android/storage -> /storage/emulated/0"
+        else
+            ln -sfn -- /storage/emulated/0 /android/storage
+            log "обновлён: /android/storage -> /storage/emulated/0"
+        fi
+    elif [ -e /android/storage ]; then
+        warn "/android/storage существует и не является симлинком; оставляем как есть"
+    else
+        ln -s -- /storage/emulated/0 /android/storage
+        log "создан: /android/storage -> /storage/emulated/0 (fallback; основной путь -- трансляция префикса в trap)"
+    fi
+
+    # Скелет каталогов для лаунчера/shim. /run в образе -- обычный каталог
+    # (см. provision_dirs), поэтому этот каркас сохраняется в tarball и
+    # является только fallback-вариантом, а не runtime tmpfs.
+    mkdir -p -- /run/archbox/cgroup
+    log "создан каркас /run/archbox/cgroup"
+    mkdir -p -- /usr/local/lib
+    log "проверен /usr/local/lib (каталог для shim-библиотек)"
+}
+
 main() {
     validate_user_name
     require_root
@@ -336,6 +434,7 @@ main() {
     provision_locale
     provision_network_files
     provision_dirs
+    provision_archbox_skeleton
     log "готово. Следующий шаг внутри гостя (нужна сеть): pacman -Syu"
     log "запустите этот скрипт повторно после обновлений systemd, восстанавливающих 25-systemd-hwdb.hook"
 }

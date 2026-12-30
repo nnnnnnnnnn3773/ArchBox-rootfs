@@ -21,6 +21,19 @@
 #   пакеты ядра linux-*     -- ядро предоставляет устройство Android.
 #   стеки phase/polkit/seat -- в proot-спайке нет logind/seat (см. README).
 #   веб-браузеры            -- устанавливаются по требованию в госте, lite остаётся маленьким.
+#
+# --- m3-rootfs-v2 staging notes (comments only; package list unchanged) ---
+#   mesa stays in [wayland-desktop] in both paths. The stock pacstrap mesa
+#   is the default; the optional (default-off) --with-kgal-mesa flag in
+#   build-rootfs.sh rebuilds the *same pinned version* from the upstream
+#   tarball with -Dfreedreno-kmds=msm,kgsl (EXPERIMENTAL). Its build-only
+#   toolchain (base-devel, meson, ninja, ...) is installed by that script
+#   inside the guest and is deliberately NOT listed here, so the pacstrap
+#   lite/full package set is unchanged. KGAL patches, when ported, live in
+#   patches/mesa-kgsl/*.patch next to build-rootfs.sh (placeholder README
+#   there for now; TODO from m3-mesa-kgsl).
+#   The /usr/lib/archbox-standin/... skeleton and /android/storage symlink
+#   are created by provision.sh, not by any package below.
 
 [base]
 base                  # базовая система ALARM: glibc, coreutils, структура файловой системы; тянет systemd (поставляется, но в спайке не PID 1)
@@ -34,7 +47,7 @@ ca-certificates       # хранилище доверия TLS, чтобы pacman
 nano                  # небольшой терминальный редактор внутри гостя для быстрых исправлений; более крупный vim — только в --full
 
 [wayland-desktop]
-mesa                  # драйверы OpenGL/Vulkan; ожидаемый рендерер под proot — Mesa llvmpipe (CPU), пути к вендорному GPU нет
+mesa                  # драйверы OpenGL/Vulkan; ожидаемый рендерер под proot — Mesa llvmpipe (CPU), пути к вендорному GPU нет; при --with-kgal-mesa та же версия пересобирается с -Dfreedreno-kmds=msm,kgsl (ЭКСПЕРИМЕНТАЛЬНО, по умолчанию выкл.)
 vulkan-icd-loader     # только загрузчик Vulkan, вендорный ICD не предполагается; позволяет инструментам опрашивать программный драйвер Vulkan от Mesa
 wayland               # рантайм клиента/сервера libwayland для каждого процесса Wayland в госте
 weston                # эталонный композитар Wayland; запасной и ручной композитар для вложенного тестирования

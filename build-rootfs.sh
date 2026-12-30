@@ -14,6 +14,10 @@
 # фиксированным числовым владением (0:0). Tarball — артефакт, который
 # устанавливает приложение Android; живой каталог нужен для осмотра/тестирования.
 #
+# ЭКСПЕРИМЕНТАЛЬНО (m3-rootfs-v2, по умолчанию ВЫКЛ.): флаг --with-kgal-mesa
+# после pacstrap пересобирает Mesa внутри гостя из upstream-тарбола той же
+# версии с -Dfreedreno-kmds=msm,kgsl. Без флага поведение не меняется.
+#
 # Защитные ограничения:
 #   * Отказ запускаться не от root без Docker.
 #   * Отказ перезаписывать непустой каталог rootfs или существующий
@@ -24,12 +28,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 PACKAGES_FILE="$SCRIPT_DIR/packages.txt"
 PROVISION_FILE="$SCRIPT_DIR/provision.sh"
+MESA_KGAL_PATCH_DIR="$SCRIPT_DIR/patches/mesa-kgsl"
 DOCKER_IMAGE="${ARCHBOX_DOCKER_IMAGE:-archlinuxarm/aarch64:latest}"
 DOCKER_PLATFORM="${ARCHBOX_DOCKER_PLATFORM:-linux/arm64}"
 
 EDITION="lite"
 FORCE=0
 NO_TAR=0
+WITH_KGAL_MESA=0
 FORCE_DOCKER=0
 IN_DOCKER=0
 MIRROR=""
@@ -48,7 +54,7 @@ die() { printf '[build] ERROR: %s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'EOF'
 Использование: build-rootfs.sh [--lite|--full] [--out DIR] [--force] [--no-tar]
-                       [--docker] [--mirror URL]
+                       [--docker] [--mirror URL] [--with-kgal-mesa]
 
 Собирает rootfs Arch Linux ARM aarch64 из packages.txt с помощью pacstrap,
 настраивает его через provision.sh и архивирует в <rootfs>.tar.xz
@@ -67,6 +73,10 @@ usage() {
                         существующего tarball. Без него скрипт
                         отказывается перезаписывать и то, и другое.
   --no-tar              Оставить только каталог rootfs, без tar.xz.
+  --with-kgal-mesa      ЭКСПЕРИМЕНТАЛЬНО (по умолчанию выкл.): после pacstrap
+                        пересобрать Mesa той же версии из upstream-тарбола с
+                        -Dfreedreno-kmds=msm,kgsl внутри гостя. Патчи (необя-
+                        зательно): patches/mesa-kgsl/*.patch рядом со скриптом.
   --docker              Принудительно собирать через Docker (автоматически,
                         когда запуск не от root).
   --mirror URL          Базовый URL зеркала ALARM, например
@@ -112,6 +122,7 @@ parse_args() {
                 ;;
             --force) FORCE=1 ;;
             --no-tar) NO_TAR=1 ;;
+            --with-kgal-mesa) WITH_KGAL_MESA=1 ;;
             --docker) FORCE_DOCKER=1 ;;
             --in-docker) IN_DOCKER=1 ;;
             --out)
@@ -276,6 +287,7 @@ run_in_docker() {
     inner_args=(--in-docker --edition "$EDITION" --out "$inner_out")
     if [ "$FORCE" -eq 1 ]; then inner_args+=(--force); fi
     if [ "$NO_TAR" -eq 1 ]; then inner_args+=(--no-tar); fi
+    if [ "$WITH_KGAL_MESA" -eq 1 ]; then inner_args+=(--with-kgal-mesa); fi
     if [ -n "$MIRROR" ]; then inner_args+=(--mirror "$MIRROR"); fi
 
     log "сборка в Docker-образе $DOCKER_IMAGE (платформа $DOCKER_PLATFORM, privileged)"
@@ -339,6 +351,99 @@ run_provision_in_rootfs() {
     fi
 }
 
+# ================================= EXPERIMENTAL ================================
+# build_kgal_mesa_in_rootfs -- OPTIONAL (default off, --with-kgal-mesa):
+# rebuilds Mesa *inside the guest* from the upstream tarball of the exact
+# version pacstrap just installed (queried via `pacman -Q mesa` in the guest
+# chroot BEFORE any sync), with -Dfreedreno-kmds=msm,kgsl, and installs it
+# over the guest /usr. Stock `mesa` stays in packages.txt and the default
+# path is untouched: with the flag off this function returns immediately.
+#
+# Explicit download+meson is used instead of makepkg/PKGBUILD (asp/abs):
+# makepkg refuses to run as root (the guest chroot is root), and ALARM's
+# aarch64 PKGBUILD meson flags are deliberately NOT reproduced here -- only
+# the KGAL delta is added on top of Meson's defaults (see DIFF-NOTES.md).
+#
+# Patches: *.patch files in $MESA_KGAL_PATCH_DIR ($SCRIPT_DIR/patches/
+# mesa-kgsl/) are copied to /tmp/archbox-mesa-patches in the guest and
+# applied with `patch -p1` before meson setup. An empty/absent patch dir
+# is fine (pure -D flag rebuild). TODO: port patches from m3-mesa-kgsl.
+#
+# Risks (accepted for EXPERIMENTAL): the tarball .sig is NOT verified;
+# `pacman -Sy` inside the guest is a partial sync; build deps (base-devel,
+# meson, ...) stay installed in the image; a later guest `pacman -Syu mesa`
+# overwrites this build with stock Mesa (pacman db entry is unchanged).
+# ==============================================================================
+build_kgal_mesa_in_rootfs() {
+    [ "$WITH_KGAL_MESA" -eq 1 ] || return 0
+    local -a chroot_cmd=()
+    log "EXPERIMENTAL (--with-kgal-mesa): rebuilding Mesa with -Dfreedreno-kmds=msm,kgsl inside the guest"
+    if [ -d "$MESA_KGAL_PATCH_DIR" ]; then
+        log "mesa-kgsl patches taken from $MESA_KGAL_PATCH_DIR"
+    else
+        warn "no patch dir $MESA_KGAL_PATCH_DIR; building with the -Dfreedreno-kmds flag only (TODO: port patches from m3-mesa-kgsl)"
+    fi
+    mkdir -p -- "$ROOTFS/tmp/archbox-mesa-patches"
+    if [ -d "$MESA_KGAL_PATCH_DIR" ]; then
+        cp -a -- "$MESA_KGAL_PATCH_DIR"/. "$ROOTFS/tmp/archbox-mesa-patches/"
+    fi
+    if command -v arch-chroot >/dev/null 2>&1; then
+        chroot_cmd=(arch-chroot "$ROOTFS")
+    else
+        chroot_cmd=(chroot "$ROOTFS")
+    fi
+    if ! "${chroot_cmd[@]}" /bin/bash -s <<'MESA_EOF'
+set -euo pipefail
+# --- EXPERIMENTAL KGAL Mesa build (runs INSIDE the guest, as root) ---
+log_guest() { printf '[mesa-kgal] %s\n' "$*"; }
+# 1) Pin: exact version pacstrap installed, queried BEFORE any -Sy
+#    (epoch and pkgrel stripped: e.g. "1:25.1.2-1" -> tarball "25.1.2").
+mesa_full="$(pacman -Q mesa | awk '{print $2}')"
+mesa_ver="${mesa_full%%-*}"
+mesa_ver="${mesa_ver#*:}"
+if [ -z "$mesa_ver" ]; then
+    printf '[mesa-kgal] ERROR: cannot determine installed mesa version\n' >&2
+    exit 1
+fi
+log_guest "installed mesa version=$mesa_full (upstream tarball version=$mesa_ver)"
+# 2) Build toolchain inside the guest (stays installed; see notes above).
+#    python/python-mako are Mesa's meson-time prerequisites, not in lite.
+pacman -Sy --noconfirm --needed base-devel meson ninja python python-mako patch curl xz tar
+# 3) Upstream tarball for the pinned version (not the Arch PKGBUILD; the
+#    .tar.xz.sig is NOT verified -- flagged risk, keys are not provisioned).
+work=/tmp/mesa-build
+rm -rf -- "$work"
+mkdir -p -- "$work"
+cd "$work"
+curl -fLO "https://mesa.freedesktop.org/archive/mesa-${mesa_ver}.tar.xz"
+tar -xf "mesa-${mesa_ver}.tar.xz"
+cd "mesa-${mesa_ver}"
+# 4) Optional patches from the staging patch dir (empty dir = none).
+shopt -s nullglob
+for p in /tmp/archbox-mesa-patches/*.patch; do
+    log_guest "applying patch: $p"
+    patch -p1 -i "$p"
+done
+shopt -u nullglob
+# 5) Meson: Meson defaults + ONLY the KGAL delta vs. pacstrap Mesa.
+#    Full Arch PKGBUILD flag parity is intentionally NOT claimed (TODO).
+meson setup build \
+    --prefix=/usr \
+    --buildtype=plain \
+    -Dfreedreno-kmds=msm,kgsl
+meson compile -C build
+meson install -C build
+log_guest "KGAL Mesa installed over /usr in guest (pacman db entry unchanged; pacman -Syu mesa will overwrite)"
+rm -rf -- "$work" /tmp/archbox-mesa-patches
+MESA_EOF
+    then
+        rm -rf -- "$ROOTFS/tmp/archbox-mesa-patches"
+        die "EXPERIMENTAL KGAL Mesa build failed (see [mesa-kgal] output above); rebuild without --with-kgal-mesa for the stock image"
+    fi
+    rm -rf -- "$ROOTFS/tmp/archbox-mesa-patches"
+    log "EXPERIMENTAL KGAL Mesa build installed in guest (build toolchain remains in image)"
+}
+
 build_on_host() {
     require_host_tools
     prepare_mirror_conf
@@ -353,6 +458,10 @@ build_on_host() {
         printf 'Server = %s/$arch/$repo\n' "${MIRROR%/}" > "$ROOTFS/etc/pacman.d/mirrorlist"
         log "записан целевой mirrorlist для $MIRROR (provision.sh оставляет его включённым)"
     fi
+
+    # EXPERIMENTAL (default off): optional KGAL Mesa rebuild right after
+    # pacstrap; returns immediately unless --with-kgal-mesa was passed.
+    build_kgal_mesa_in_rootfs
 
     # Гигиена образа перед настройкой:
     #   resolv.conf: удаляем любую копию с хоста, оставленную pacstrap/arch-chroot;
@@ -410,6 +519,9 @@ log_summary() {
         log "архив пропущен (--no-tar)"
     else
         log "архив: $ARCHIVE ($(du -h -- "$ARCHIVE" | awk '{print $1}'))"
+    fi
+    if [ "$WITH_KGAL_MESA" -eq 1 ]; then
+        log "ЭКСПЕРИМЕНТАЛЬНО: собран Mesa KGAL (-Dfreedreno-kmds=msm,kgsl); pacman -Syu mesa в госте перезапишет его стоковым"
     fi
     log "гость-пользователь 'archbox' готов; при первой загрузке нужна сеть для: pacman -Syu"
 }

@@ -1,0 +1,110 @@
+# STAGING — copy to ArchBox-rootfs repo as .github/workflows/build-proot.yml
+# once tools/proot/build.sh lands there. Do not add this to the app repo.
+#
+# Builds libproot.so + libproot-loader.so for arm64-v8a by cross-compiling
+# on an x86 runner (no ARM runner needed: the NDK clang targets aarch64).
+#
+# Pinned versions:
+#   - Android NDK 27.0.12077973 (= r27c), direct from dl.google.com below.
+#     (Alternative: jurplel/install-ndk@v4 with ndk-version: '27.0.12077973'.)
+#   - The proot source tarball version + SHA256 check live inside
+#     tools/proot/build.sh itself — intentionally not duplicated here.
+#
+# Contract with tools/proot/build.sh: it must write
+#   tools/proot/dist/jniLibs/arm64-v8a/libproot.so
+#   tools/proot/dist/jniLibs/arm64-v8a/libproot-loader.so
+
+name: Build proot (aarch64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish a proot-<date> release in this repo"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proot-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Android NDK r27c (27.0.12077973)
+        run: |
+          set -euo pipefail
+          NDK_ZIP=android-ndk-r27c-linux.zip
+          curl -fL --retry 3 -o "$NDK_ZIP" \
+            "https://dl.google.com/android/repository/${NDK_ZIP}"
+          unzip -q "$NDK_ZIP"
+          echo "ANDROID_NDK_HOME=$PWD/android-ndk-r27c" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$PWD/android-ndk-r27c" >> "$GITHUB_ENV"
+
+      - name: Build proot (cross-compile for arm64-v8a)
+        run: bash tools/proot/build.sh
+
+      - name: Verify staged libraries
+        run: |
+          set -euo pipefail
+          cd tools/proot/dist/jniLibs/arm64-v8a
+          test -f libproot.so
+          test -f libproot-loader.so
+          ls -l libproot.so libproot-loader.so
+          file libproot.so libproot-loader.so
+          sha256sum libproot.so libproot-loader.so | tee ../../../SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proot-arm64-v8a
+          path: |
+            tools/proot/dist/jniLibs/arm64-v8a/libproot.so
+            tools/proot/dist/jniLibs/arm64-v8a/libproot-loader.so
+          retention-days: 7
+          if-no-files-found: error
+
+  # Optional: only when the dispatcher ticks publish_release.
+  # Publishes to THIS (ArchBox-rootfs) repo; the app repo consumes it later
+  # (see README-CI.md in the staging module).
+  publish:
+    needs: build
+    if: ${{ inputs.publish_release }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: proot-arm64-v8a
+          path: dist
+
+      - id: stamp
+        run: echo "tag=proot-$(date -u +%Y%m%d-%H%M%S)" >> "$GITHUB_OUTPUT"
+
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum libproot.so libproot-loader.so > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.stamp.outputs.tag }}
+          name: ${{ steps.stamp.outputs.tag }}
+          body: |
+            libproot.so + libproot-loader.so for arm64-v8a.
+            Cross-compiled with Android NDK 27.0.12077973 (r27c).
+            Source tarball pin + SHA256 verification: tools/proot/build.sh.
+            See SHA256SUMS.txt for artifact checksums.
+          files: |
+            dist/libproot.so
+            dist/libproot-loader.so
+            dist/SHA256SUMS.txt
