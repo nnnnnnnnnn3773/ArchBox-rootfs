@@ -18,24 +18,26 @@ on:
           - full
         default: lite
       runner:
-        description: "Раннер: arm = нативный ubuntu-24.04-arm (быстро, но бывает очередь); x86-qemu = обычный ubuntu-24.04 + QEMU (стартует сразу, сборка медленнее)"
+        description: "Раннер: arm24/arm22 = нативный ARM (24.04/22.04); x86-qemu/x86-qemu22 = обычный x86 + QEMU (24.04/22.04, стартует обычно быстрее, сборка медленнее)"
         type: choice
         options:
-          - arm
+          - arm24
+          - arm22
           - x86-qemu
-        default: arm
+          - x86-qemu22
+        default: arm22
 
 permissions:
   contents: write
 
 jobs:
   rootfs:
-    runs-on: ${{ inputs.runner == 'arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    runs-on: ${{ inputs.runner == 'arm24' && 'ubuntu-24.04-arm' || inputs.runner == 'arm22' && 'ubuntu-22.04-arm' || inputs.runner == 'x86-qemu22' && 'ubuntu-22.04' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Настройте QEMU (только для x86-раннера)
-        if: inputs.runner == 'x86-qemu'
+        if: startsWith(inputs.runner, 'x86')
         uses: docker/setup-qemu-action@v3
 
       - name: Соберите rootfs (контейнер Arch Linux ARM, привилегированно)
