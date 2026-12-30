@@ -17,15 +17,26 @@ on:
           - lite
           - full
         default: lite
+      runner:
+        description: "Раннер: arm = нативный ubuntu-24.04-arm (быстро, но бывает очередь); x86-qemu = обычный ubuntu-24.04 + QEMU (стартует сразу, сборка медленнее)"
+        type: choice
+        options:
+          - arm
+          - x86-qemu
+        default: arm
 
 permissions:
   contents: write
 
 jobs:
   rootfs:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ inputs.runner == 'arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Настройте QEMU (только для x86-раннера)
+        if: inputs.runner == 'x86-qemu'
+        uses: docker/setup-qemu-action@v3
 
       - name: Соберите rootfs (контейнер Arch Linux ARM, привилегированно)
         shell: bash
@@ -48,7 +59,7 @@ jobs:
       - name: Тег релиза
         id: reltag
         shell: bash
-        run: echo "tag=rootfs-$(date -u +%Y%m%d%H%M)-${{ inputs.edition }}" >> "$GITHUB_OUTPUT"
+        run: echo "tag=rootfs-$(date -u +%Y%m%d%H%M)-${{ inputs.edition }}-${{ inputs.runner }}" >> "$GITHUB_OUTPUT"
 
       - name: Публикация Release
         uses: softprops/action-gh-release@v2
