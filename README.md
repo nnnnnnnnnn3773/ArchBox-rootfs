@@ -22,7 +22,7 @@ Android-приложения.
 ## Издания
 
 - `--lite` (по умолчанию): `[base] + [wayland-desktop]` — терминал,
-  Wayland-стол (labwc/weston), звук (pipewire-pulse), xwayland.
+  Wayland-стол (labwc/weston), звук (pipewire-pulse), xorg-xwayland.
 - `--full`: плюс `[x11-compat]` и `[full]` (git, python, man и т.д.).
 
 ## Как собрать

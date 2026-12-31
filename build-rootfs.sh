@@ -237,7 +237,7 @@ load_packages() {
     mapfile -t PACKAGES < "$tmp"
     rm -f "$tmp"
     [ "${#PACKAGES[@]}" -gt 0 ] || die "для редакции '$EDITION' не разобрано ни одного пакета из $PACKAGES_FILE"
-    for required in base pacman mesa wayland xwayland foot labwc; do
+    for required in base pacman mesa wayland xorg-xwayland foot labwc; do
         if ! printf '%s\n' "${PACKAGES[@]}" | grep -qx -- "$required"; then
             die "в редакции '$EDITION' отсутствует обязательный пакет '$required' в $PACKAGES_FILE"
         fi
@@ -337,6 +337,14 @@ prepare_mirror_conf() {
 disable_builder_pacman_sandbox() {
     [ -f /etc/pacman.conf ] || return 0
     grep -q '^\[options\]' /etc/pacman.conf || return 0
+    # Plain DisableSandbox works on pacman >= 7.0 (alias for both
+    # fine-grained keys on >= 7.1); the ALARM container pacman predates
+    # the fine-grained keys and warns "not recognized" for them, so set
+    # all three keys.
+    if ! grep -Eq '^[[:space:]]*DisableSandbox[[:space:]]*=' /etc/pacman.conf; then
+        sed -i '/^\[options\][[:space:]]*$/a DisableSandbox = yes' /etc/pacman.conf \
+            || warn "не удалось добавить DisableSandbox в /etc/pacman.conf сборщика"
+    fi
     if ! grep -Eq '^[[:space:]]*DisableSandboxFilesystem[[:space:]]*=' /etc/pacman.conf; then
         sed -i '/^\[options\][[:space:]]*$/a DisableSandboxFilesystem = yes' /etc/pacman.conf \
             || warn "не удалось добавить DisableSandboxFilesystem в /etc/pacman.conf сборщика"

@@ -137,6 +137,7 @@ provision_pacman_conf() {
 # archbox: phone kernels have no Landlock, so pacman's sandbox
 # filesystem cannot work under proot. Disable it explicitly.
 [options]
+DisableSandbox = yes
 DisableSandboxFilesystem = yes
 DisableSandboxSyscalls = yes
 EOF
@@ -158,6 +159,13 @@ EOF
     if ! grep -Eq '^[[:space:]]*DisableSandboxSyscalls[[:space:]]*=' "$PACMAN_CONF"; then
         sed -i '/^\[options\][[:space:]]*$/a DisableSandboxSyscalls = yes' "$PACMAN_CONF"
         log "в $PACMAN_CONF [options] добавлено DisableSandboxSyscalls = yes (парный ключ pacman 7.1)"
+    fi
+    # Plain DisableSandbox: recognized by pacman >= 7.0 (alias of the
+    # pair on >= 7.1). ALARM's current pacman predates the fine-grained
+    # keys (warns "not recognized"), so set it as well.
+    if ! grep -Eq '^[[:space:]]*DisableSandbox[[:space:]]*=' "$PACMAN_CONF"; then
+        sed -i '/^\[options\][[:space:]]*$/a DisableSandbox = yes' "$PACMAN_CONF"
+        log "в $PACMAN_CONF [options] добавлено DisableSandbox = yes (универсальный ключ pacman >= 7.0)"
     fi
 }
 
