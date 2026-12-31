@@ -425,34 +425,11 @@ EOF
 }
 
 provision_desktop() {
-    # Каркас рабочего стола (Wayland/KDE): /dev/shm для POSIX shm (wlroots
-    # keymaps, wayland-клиенты: shm_open -> /dev/shm/...), каталоги X11/ICE
-    # для Xwayland, симлинки DRM/KGSL-устройств телефона (абсолютные цели
-    # разрешаются ядром хоста при открытии из гостя; в образе это просто
-    # симлинки), генерация кешей шрифтов и иконок (первый запуск оболочки
-    # иначе тормозит на их построении).
-    mkdir -p -- /dev/shm /dev/dri /tmp/.X11-unix /tmp/.ICE-unix
-    chmod 1777 /dev/shm /tmp/.X11-unix /tmp/.ICE-unix 2>/dev/null \
-        || warn "chmod 1777 для /dev/shm, /tmp/.X11-unix, /tmp/.ICE-unix не удался (продолжаем)"
-    log "созданы /dev/shm, /tmp/.X11-unix, /tmp/.ICE-unix (1777)"
-
-    # /dev в образе -- обычный каталог без devtmpfs; симлинки на хостовые
-    # устройства нужны вложенному KWin (render node для GBM) и mesa
-    # freedreno Vulkan (KGSL). Существующие не-симлинки не трогаем.
-    local node
-    for node in renderD128 card0; do
-        if [ ! -e "/dev/dri/$node" ] && [ ! -L "/dev/dri/$node" ]; then
-            ln -s -- "/dev/dri/$node" "/dev/dri/$node" \
-                && log "создан симлинк /dev/dri/$node -> /dev/dri/$node (хостовое устройство)" \
-                || warn "не удалось создать симлинк /dev/dri/$node"
-        fi
-    done
-    if [ ! -e /dev/kgsl-3d0 ] && [ ! -L /dev/kgsl-3d0 ]; then
-        ln -s -- /dev/kgsl-3d0 /dev/kgsl-3d0 \
-            && log "создан симлинк /dev/kgsl-3d0 -> /dev/kgsl-3d0 (хостовое устройство KGSL)" \
-            || warn "не удалось создать симлинк /dev/kgsl-3d0"
-    fi
-
+    # Кеши шрифтов и иконок (первый запуск оболочки иначе тормозит на их
+    # построении в рантайме). /dev/shm, /tmp/.X11-unix и симлинки устройств
+    # здесь НЕ создаются: provision запускается через arch-chroot, который
+    # монтирует хостовый /dev и tmpfs на /tmp внутрь гостя -- записи туда
+    # не попадают в образ. Их пишет build-rootfs.sh со стороны хоста.
     if command -v fc-cache >/dev/null 2>&1; then
         fc-cache -f >/dev/null 2>&1 \
             && log "кеш шрифтов fontconfig построен" \

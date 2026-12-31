@@ -610,6 +610,19 @@ build_on_host() {
 
     run_provision_in_rootfs
 
+    # Desktop device skeleton, written HOST-side on purpose: arch-chroot
+    # bind-mounts the host /dev and tmpfs-mounts /tmp inside the guest, so
+    # anything provision.sh creates under /dev or /tmp lands on those
+    # ephemeral mounts and never reaches the image. These plain entries
+    # (shm dir, dri/kgsl symlinks to the host nodes) must be created here.
+    mkdir -p -- "$ROOTFS/dev/shm" "$ROOTFS/dev/dri" \
+        "$ROOTFS/tmp/.X11-unix" "$ROOTFS/tmp/.ICE-unix"
+    chmod 1777 "$ROOTFS/dev/shm" "$ROOTFS/tmp/.X11-unix" "$ROOTFS/tmp/.ICE-unix"
+    ln -sfn /dev/dri/renderD128 "$ROOTFS/dev/dri/renderD128"
+    ln -sfn /dev/dri/card0 "$ROOTFS/dev/dri/card0"
+    ln -sfn /dev/kgsl-3d0 "$ROOTFS/dev/kgsl-3d0"
+    log "desktop dev skeleton written host-side (dev/shm, dev/dri symlinks, tmp/.X11-unix, tmp/.ICE-unix)"
+
     # Overlay files shipped in the image (session launcher scripts).
     if [ -d "$SCRIPT_DIR/overlay" ]; then
         cp -a -- "$SCRIPT_DIR/overlay"/. "$ROOTFS"/
