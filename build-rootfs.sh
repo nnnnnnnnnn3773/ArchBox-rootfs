@@ -426,7 +426,7 @@ build_kgal_mesa_in_rootfs() {
     else
         warn "no patch dir $MESA_KGAL_PATCH_DIR; building with the -Dfreedreno-kmds flag only (TODO: port patches from m3-mesa-kgsl)"
     fi
-    mkdir -p -- "$ROOTFS/tmp/archbox-mesa-patches"
+    mkdir -p -- "$ROOTFS/archbox-build/mesa-patches"
     if [ -d "$MESA_KGAL_PATCH_DIR" ]; then
         cp -a -- "$MESA_KGAL_PATCH_DIR"/. "$ROOTFS/tmp/archbox-mesa-patches/"
     fi
@@ -469,7 +469,7 @@ tar -xf "mesa-${mesa_ver}.tar.xz"
 cd "mesa-${mesa_ver}"
 # 4) Optional patches from the staging patch dir (empty dir = none).
 shopt -s nullglob
-for p in /tmp/archbox-mesa-patches/*.patch; do
+for p in /archbox-build/mesa-patches/*.patch; do
     log_guest "applying patch: $p"
     patch -p1 -i "$p"
 done
@@ -484,13 +484,13 @@ meson setup build \
 meson compile -C build
 meson install -C build
 log_guest "KGAL Mesa installed over /usr in guest (pacman db entry unchanged; pacman -Syu mesa will overwrite)"
-rm -rf -- "$work" /tmp/archbox-mesa-patches
+rm -rf -- "$work" /archbox-build/mesa-patches
 MESA_EOF
     then
-        rm -rf -- "$ROOTFS/tmp/archbox-mesa-patches"
+        rm -rf -- "$ROOTFS/archbox-build/mesa-patches"
         die "EXPERIMENTAL KGAL Mesa build failed (see [mesa-kgal] output above); rebuild without --with-kgal-mesa for the stock image"
     fi
-    rm -rf -- "$ROOTFS/tmp/archbox-mesa-patches"
+    rm -rf -- "$ROOTFS/archbox-build/mesa-patches"
     log "EXPERIMENTAL KGAL Mesa build installed in guest (build toolchain remains in image)"
 }
 
@@ -507,7 +507,7 @@ build_kwin_in_rootfs() {
     [ "$EDITION" = "kde" ] || return 0
     log "building patched KWin inside the guest (patches/kwin)"
     [ -d "$KWIN_PATCH_DIR" ] || die "patch dir $KWIN_PATCH_DIR missing"
-    mkdir -p -- "$ROOTFS/tmp/archbox-kwin-patches"
+    mkdir -p -- "$ROOTFS/archbox-build/kwin-patches"
     cp -a -- "$KWIN_PATCH_DIR"/. "$ROOTFS/tmp/archbox-kwin-patches/"
     local -a chroot_cmd=()
     if command -v arch-chroot >/dev/null 2>&1; then
@@ -541,7 +541,7 @@ curl -fLO "https://download.kde.org/stable/plasma/${kwin_ver}/kwin-${kwin_ver}.t
 tar -xf "kwin-${kwin_ver}.tar.xz"
 cd "kwin-${kwin_ver}"
 shopt -s nullglob
-for p in /tmp/archbox-kwin-patches/*.patch; do
+for p in /archbox-build/kwin-patches/*.patch; do
     log_guest "applying patch: $p"
     patch -p1 -i "$p"
 done
@@ -559,13 +559,13 @@ install -m 0755 "$lib" "/usr/lib/libkwin.so.${kwin_ver}"
 grep -aq DROIDDECK_NESTED_SCALE "/usr/lib/libkwin.so.${kwin_ver}" \
     || { log_guest "ERROR: patched marker missing in libkwin"; exit 1; }
 log_guest "patched KWin installed (/usr/bin/kwin_wayland + libkwin.so.${kwin_ver})"
-rm -rf -- "$work" /tmp/archbox-kwin-patches
+rm -rf -- "$work" /archbox-build/kwin-patches
 KWIN_EOF
     then
-        rm -rf -- "$ROOTFS/tmp/archbox-kwin-patches"
+        rm -rf -- "$ROOTFS/archbox-build/kwin-patches"
         die "patched KWin build failed (see [kwin-patched] output above); rebuild without --with-patched-kwin for the stock image"
     fi
-    rm -rf -- "$ROOTFS/tmp/archbox-kwin-patches"
+    rm -rf -- "$ROOTFS/archbox-build/kwin-patches"
     log "patched KWin installed in guest"
 }
 
