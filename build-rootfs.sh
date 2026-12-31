@@ -452,6 +452,8 @@ log_guest "installed mesa version=$mesa_full (upstream tarball version=$mesa_ver
 mkdir -p /var/cache/pacman/pkg
 mount -t proc proc /proc 2>/dev/null || true
 sed -i 's/^CheckSpace/#CheckSpace/' /etc/pacman.conf 2>/dev/null || true
+pacman-key --init >/dev/null 2>&1 || true
+pacman-key --populate archlinuxarm >/dev/null 2>&1 || true
 df -h / /var/cache/pacman/pkg /tmp 2>/dev/null | head -n 6 || true
 # 2) Build toolchain inside the guest (stays installed; see notes above).
 #    python/python-mako are Mesa's meson-time prerequisites, not in lite.
@@ -527,6 +529,8 @@ log_guest "installed kwin version=$kwin_full (upstream tarball version=$kwin_ver
 mkdir -p /var/cache/pacman/pkg
 mount -t proc proc /proc 2>/dev/null || true
 sed -i 's/^CheckSpace/#CheckSpace/' /etc/pacman.conf 2>/dev/null || true
+pacman-key --init >/dev/null 2>&1 || true
+pacman-key --populate archlinuxarm >/dev/null 2>&1 || true
 df -h / /var/cache/pacman/pkg /tmp 2>/dev/null | head -n 6 || true
 pacman -Sy --noconfirm --disable-sandbox --needed base-devel cmake ninja extra-cmake-modules curl xz tar patch
 work=/tmp/kwin-build
