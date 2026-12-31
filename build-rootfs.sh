@@ -408,7 +408,7 @@ run_provision_in_rootfs() {
 # the KGAL delta is added on top of Meson's defaults (see DIFF-NOTES.md).
 #
 # Patches: *.patch files in $MESA_KGAL_PATCH_DIR ($SCRIPT_DIR/patches/
-# mesa-kgsl/) are copied to /tmp/archbox-mesa-patches in the guest and
+# mesa-kgsl/) are copied to /archbox-build/mesa-patches in the guest and
 # applied with `patch -p1` before meson setup. An empty/absent patch dir
 # is fine (pure -D flag rebuild). TODO: port patches from m3-mesa-kgsl.
 #
@@ -428,7 +428,7 @@ build_kgal_mesa_in_rootfs() {
     fi
     mkdir -p -- "$ROOTFS/archbox-build/mesa-patches"
     if [ -d "$MESA_KGAL_PATCH_DIR" ]; then
-        cp -a -- "$MESA_KGAL_PATCH_DIR"/. "$ROOTFS/tmp/archbox-mesa-patches/"
+        cp -a -- "$MESA_KGAL_PATCH_DIR"/. "$ROOTFS/archbox-build/mesa-patches/"
     fi
     if command -v arch-chroot >/dev/null 2>&1; then
         chroot_cmd=(arch-chroot "$ROOTFS")
@@ -508,7 +508,7 @@ build_kwin_in_rootfs() {
     log "building patched KWin inside the guest (patches/kwin)"
     [ -d "$KWIN_PATCH_DIR" ] || die "patch dir $KWIN_PATCH_DIR missing"
     mkdir -p -- "$ROOTFS/archbox-build/kwin-patches"
-    cp -a -- "$KWIN_PATCH_DIR"/. "$ROOTFS/tmp/archbox-kwin-patches/"
+    cp -a -- "$KWIN_PATCH_DIR"/. "$ROOTFS/archbox-build/kwin-patches/"
     local -a chroot_cmd=()
     if command -v arch-chroot >/dev/null 2>&1; then
         chroot_cmd=(arch-chroot "$ROOTFS")
