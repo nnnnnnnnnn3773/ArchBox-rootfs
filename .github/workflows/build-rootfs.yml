@@ -25,7 +25,7 @@ on:
           - arm22
           - x86-qemu
           - x86-qemu22
-        default: arm22
+        default: arm24
 
 permissions:
   contents: write
@@ -54,7 +54,7 @@ jobs:
           docker run --rm --privileged --platform linux/arm64 \
             -v "$GITHUB_WORKSPACE:/work" -w /work \
             menci/archlinuxarm:latest \
-            bash -euo pipefail -c "pacman -Sy --noconfirm arch-install-scripts && bash build-rootfs.sh --$edition --in-docker --force --out out/rootfs-$edition"
+            bash -euo pipefail -c "pacman -Sy --noconfirm --disable-sandbox arch-install-scripts && bash build-rootfs.sh --$edition --in-docker --force --out out/rootfs-$edition"
 
       - name: SHA-256 и содержимое
         shell: bash

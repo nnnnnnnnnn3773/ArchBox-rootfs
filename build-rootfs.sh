@@ -326,6 +326,27 @@ prepare_mirror_conf() {
     log "переопределение зеркала: $MIRROR (целевой mirrorlist также переписывается после pacstrap)"
 }
 
+# Builder-side pacman needs the download sandbox off too: pacstrap runs
+# the HOST pacman (config /etc/pacman.conf) to download into the target
+# root. In containers on GitHub-hosted runners Landlock is unusable
+# (kernel/seccomp), and pacman's sandbox then aborts every sync with
+# "restricting filesystem access failed because Landlock is not
+# supported by the kernel!" (CI run 52814440718). The guest side is
+# handled by provision.sh; this covers the builder side. Keys match
+# provision.sh (pacman >= 7.1 fine-grained pair).
+disable_builder_pacman_sandbox() {
+    [ -f /etc/pacman.conf ] || return 0
+    grep -q '^\[options\]' /etc/pacman.conf || return 0
+    if ! grep -Eq '^[[:space:]]*DisableSandboxFilesystem[[:space:]]*=' /etc/pacman.conf; then
+        sed -i '/^\[options\][[:space:]]*$/a DisableSandboxFilesystem = yes' /etc/pacman.conf \
+            || warn "не удалось добавить DisableSandboxFilesystem в /etc/pacman.conf сборщика"
+    fi
+    if ! grep -Eq '^[[:space:]]*DisableSandboxSyscalls[[:space:]]*=' /etc/pacman.conf; then
+        sed -i '/^\[options\][[:space:]]*$/a DisableSandboxSyscalls = yes' /etc/pacman.conf \
+            || warn "не удалось добавить DisableSandboxSyscalls в /etc/pacman.conf сборщика"
+    fi
+}
+
 require_host_tools() {
     local cmd
     if [ "$(id -u)" -ne 0 ]; then
@@ -408,7 +429,7 @@ fi
 log_guest "installed mesa version=$mesa_full (upstream tarball version=$mesa_ver)"
 # 2) Build toolchain inside the guest (stays installed; see notes above).
 #    python/python-mako are Mesa's meson-time prerequisites, not in lite.
-pacman -Sy --noconfirm --needed base-devel meson ninja python python-mako patch curl xz tar
+pacman -Sy --noconfirm --disable-sandbox --needed base-devel meson ninja python python-mako patch curl xz tar
 # 3) Upstream tarball for the pinned version (not the Arch PKGBUILD; the
 #    .tar.xz.sig is NOT verified -- flagged risk, keys are not provisioned).
 work=/tmp/mesa-build
@@ -446,6 +467,7 @@ MESA_EOF
 
 build_on_host() {
     require_host_tools
+    disable_builder_pacman_sandbox
     prepare_mirror_conf
     remove_previous_build
     mkdir -p -- "$ROOTFS"
