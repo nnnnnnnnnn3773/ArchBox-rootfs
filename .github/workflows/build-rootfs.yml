@@ -51,10 +51,20 @@ jobs:
         run: |
           set -euo pipefail
           edition="${{ inputs.edition }}"
+          # Image pinned by digest (bump deliberately; digest from a
+          # successful pull). pacstrap still syncs the live ALARM repos,
+          # so only the builder tooling/keyring age is frozen.
           docker run --rm --privileged --platform linux/arm64 \
             -v "$GITHUB_WORKSPACE:/work" -w /work \
-            menci/archlinuxarm:latest \
+            menci/archlinuxarm@sha256:17f39f052c104f2d203e24157793608ce84dbe5365ecbbf104b772791c5e7d8a \
             bash -euo pipefail -c "pacman -Sy --noconfirm --disable-sandbox arch-install-scripts && bash build-rootfs.sh --$edition --in-docker --force --out out/rootfs-$edition && pacman -Q --root /work/out/rootfs-$edition > /work/out/packages-$edition.txt"
+
+      # The build container runs as root and leaves out/ root-owned, so
+      # later steps (and the release upload) cannot write into it.
+      # DroidDeck's build-ubuntu-runtime chowns back the same way.
+      - name: Вернуть владение out/ пользователю раннера
+        shell: bash
+        run: sudo chown -R "$(id -u):$(id -g)" out
 
       # Fail loud if the archive does not contain the desktop binaries
       # (pattern from DroidDeck's build-ubuntu-runtime: verify inside
