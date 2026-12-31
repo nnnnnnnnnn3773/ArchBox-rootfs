@@ -532,7 +532,7 @@ sed -i 's/^CheckSpace/#CheckSpace/' /etc/pacman.conf 2>/dev/null || true
 pacman-key --init >/dev/null 2>&1 || true
 pacman-key --populate archlinuxarm >/dev/null 2>&1 || true
 df -h / /var/cache/pacman/pkg /tmp 2>/dev/null | head -n 6 || true
-pacman -Sy --noconfirm --disable-sandbox --needed base-devel cmake ninja extra-cmake-modules curl xz tar patch
+pacman -Sy --noconfirm --disable-sandbox --needed base-devel cmake ninja extra-cmake-modules vulkan-headers curl xz tar patch
 work=/tmp/kwin-build
 rm -rf -- "$work"
 mkdir -p -- "$work"
