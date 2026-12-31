@@ -484,6 +484,7 @@ meson setup build \
 meson compile -C build
 meson install -C build
 log_guest "KGAL Mesa installed over /usr in guest (pacman db entry unchanged; pacman -Syu mesa will overwrite)"
+umount /proc 2>/dev/null || true
 rm -rf -- "$work" /archbox-build/mesa-patches
 MESA_EOF
     then
@@ -559,6 +560,7 @@ install -m 0755 "$lib" "/usr/lib/libkwin.so.${kwin_ver}"
 grep -aq DROIDDECK_NESTED_SCALE "/usr/lib/libkwin.so.${kwin_ver}" \
     || { log_guest "ERROR: patched marker missing in libkwin"; exit 1; }
 log_guest "patched KWin installed (/usr/bin/kwin_wayland + libkwin.so.${kwin_ver})"
+umount /proc 2>/dev/null || true
 rm -rf -- "$work" /archbox-build/kwin-patches
 KWIN_EOF
     then
@@ -647,7 +649,13 @@ build_archive() {
     # Учтите: mtimes при каждой сборке различаются, поэтому архивы не воспроизводятся
     # байт в байт.
     log "создаётся $ARCHIVE (владелец 0:0, --numeric-owner, xz со всеми ядрами)"
-    tar -C "$parent" -I 'xz -T0' --owner=0 --group=0 --numeric-owner -cf "$ARCHIVE" "$base"
+    # Volatile dirs excluded: in-guest builds mount /proc (and arch-chroot
+    # mounts proc/sys/run), and tar reading live mounts is slow/blocking.
+    # The installed image also re-creates these at runtime/provision.
+    tar -C "$parent" -I 'xz -T0' --owner=0 --group=0 --numeric-owner --ignore-failed-read \
+        --exclude="$base/proc/*" --exclude="$base/sys/*" \
+        --exclude="$base/run/*" --exclude="$base/tmp/*" \
+        -cf "$ARCHIVE" "$base"
 }
 
 log_summary() {
