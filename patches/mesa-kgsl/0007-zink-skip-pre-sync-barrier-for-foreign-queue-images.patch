@@ -15,10 +15,11 @@ fence.
 
 Skip pre_sync_transfer_barrier() when res->queue is already
 VK_QUEUE_FAMILY_FOREIGN_EXT.
-
+---
+diff --git a/src/gallium/drivers/zink/zink_context.c b/src/gallium/drivers/zink/zink_context.c
 --- a/src/gallium/drivers/zink/zink_context.c
 +++ b/src/gallium/drivers/zink/zink_context.c
-@@ -3889,6 +3889,8 @@
+@@ -4194,6 +4194,8 @@
  static void
  pre_sync_transfer_barrier(struct zink_context *ctx, struct zink_resource *res, bool unsync)
  {

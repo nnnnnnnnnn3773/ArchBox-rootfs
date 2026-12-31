@@ -23,9 +23,10 @@ entry per exported dma-buf and crashed on the empty array. Stop at the number
 of semaphores there are; one submit signals them all, so their order does not
 matter. Both are still present in Mesa main.
 ---
+diff --git a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
 --- a/src/gallium/drivers/zink/zink_screen.c
 +++ b/src/gallium/drivers/zink/zink_screen.c
-@@ -2497,6 +2497,15 @@
+@@ -2579,6 +2579,15 @@
     }
  
     sem = zink_create_exportable_semaphore(screen);
@@ -41,18 +42,23 @@ matter. Both are still present in Mesa main.
  
     const VkImportSemaphoreFdInfoKHR sdi = {
        .sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,
+diff --git a/src/gallium/drivers/zink/zink_batch.c b/src/gallium/drivers/zink/zink_batch.c
 --- a/src/gallium/drivers/zink/zink_batch.c
 +++ b/src/gallium/drivers/zink/zink_batch.c
-@@ -826,10 +826,11 @@
+@@ -828,6 +828,7 @@
  
     unsigned i = 0;
     VkSemaphore *sem = bs->signal_semaphores.data;
 +   unsigned num_sems = util_dynarray_num_elements(&bs->signal_semaphores, VkSemaphore);
-    set_foreach(&bs->dmabuf_exports, entry) {
+    hash_table_foreach(&bs->dmabuf_exports, entry) {
        struct zink_resource *res = (void*)entry->key;
+       /* Add the batch's fence as a write fence if the batch wrote the image,
+@@ -835,7 +836,7 @@
+        */
        if (res->obj->exportable_dmabuf) {
+          bool write = entry->data != NULL;
 -         for (; res; res = zink_resource(res->base.b.next))
 +         for (; res && i < num_sems; res = zink_resource(res->base.b.next))
-             zink_screen_import_dmabuf_semaphore(screen, res, sem[i++]);
+             zink_screen_import_dmabuf_semaphore(screen, res, sem[i++], write);
        }
  
