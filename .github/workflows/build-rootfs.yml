@@ -54,7 +54,21 @@ jobs:
           docker run --rm --privileged --platform linux/arm64 \
             -v "$GITHUB_WORKSPACE:/work" -w /work \
             menci/archlinuxarm:latest \
-            bash -euo pipefail -c "pacman -Sy --noconfirm --disable-sandbox arch-install-scripts && bash build-rootfs.sh --$edition --in-docker --force --out out/rootfs-$edition"
+            bash -euo pipefail -c "pacman -Sy --noconfirm --disable-sandbox arch-install-scripts && bash build-rootfs.sh --$edition --in-docker --force --out out/rootfs-$edition && pacman -Q --root /work/out/rootfs-$edition > /work/out/packages-$edition.txt"
+
+      # Fail loud if the archive does not contain the desktop binaries
+      # (pattern from DroidDeck's build-ubuntu-runtime: verify inside
+      # the build instead of publishing a silently broken image).
+      - name: Проверка содержимого архива
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -tJf "out/rootfs-${{ inputs.edition }}.tar.xz" > /tmp/rootfs.list
+          for f in usr/bin/labwc usr/bin/foot usr/bin/weston usr/lib/os-release; do
+            grep -qx "rootfs-${{ inputs.edition }}/$f" /tmp/rootfs.list \
+              || { echo "::error::missing $f in rootfs archive"; exit 1; }
+          done
+          echo "archive entries: $(wc -l < /tmp/rootfs.list)"
 
       - name: SHA-256 и содержимое
         shell: bash
@@ -63,6 +77,15 @@ jobs:
           cd out
           sha256sum rootfs-*.tar.xz | tee SHA256SUMS.txt
           ls -lh
+
+      - name: Размер и SHA для описания релиза
+        id: relinfo
+        shell: bash
+        run: |
+          set -euo pipefail
+          f="out/rootfs-${{ inputs.edition }}.tar.xz"
+          echo "size=$(stat -c %s "$f")" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Тег релиза
         id: reltag
@@ -78,8 +101,11 @@ jobs:
             Образ Arch Linux ARM aarch64 для ArchBox (rootfs, без ядра).
 
             - Издание: `${{ inputs.edition }}`
-            - Проверка: SHA-256 в `SHA256SUMS.txt` (рядом с ассетом).
+            - Размер: `${{ steps.relinfo.outputs.size }}` байт
+            - SHA-256: `${{ steps.relinfo.outputs.sha256 }}` (также в `SHA256SUMS.txt` рядом с ассетом)
+            - Список установленных пакетов: `packages-<edition>.txt` рядом с ассетом.
             - Приложение запиновывает URL+SHA+размер в RootfsInstaller.kt.
           files: |
             out/*.tar.xz
             out/SHA256SUMS.txt
+            out/packages-*.txt
