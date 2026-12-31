@@ -64,6 +64,25 @@ xdg-utils             # xdg-open/xdg-mime, чтобы ссылки и файлы
 xdg-user-dirs         # стандартные расположения ~/Desktop, ~/Downloads, ...; provision.sh также создаёт их заранее
 mako                  # демон уведомлений Wayland; мало места, ожидается в любой среде рабочего стола
 
+# KDE Plasma (редакция --kde = lite + эта секция). Вложенная сессия против
+# хост-композитора приложения: display-manager (sddm/plasma-login-manager)
+# не нужен и не ставится, сеть/блютуз-апплеты (plasma-nm, bluedevil) кладутся
+# по требованию в госте. Имена сверены с репозиториями ALARM aarch64
+# (kwin/polkit-kde-agent есть; plasma-discover в ALARM отсутствует).
+[kde]
+kwin                  # композитар KWin (Wayland, вложенный бэкенд)
+plasma-workspace      # сессия Plasma: рабочий стол, панель, запускалка krunner
+plasma-desktop        # компоненты рабочего стола Plasma (папки, виджеты)
+breeze                # тема оформления (иконки breeze-icons — зависимостью)
+konsole               # терминальное приложение KDE
+dolphin               # файловый менеджер KDE
+kscreen               # выходы/масштаб вложенного окружения
+polkit-kde-agent      # агент polkit для сессии Plasma
+xdg-desktop-portal-kde # портал KDE: скриншоты, выбор файлов/цвета в приложениях
+powerdevil            # питание/яркость в сессии Plasma
+plasma-pa             # апплет звука (pipewire-pulse из lite)
+noto-fonts            # шрифты для KDE-приложений (поверх ttf-dejavu)
+
 # Клиенты для совместимости с X11. Требуют xorg-xwayland выше, который устанавливается в
 # ОБЕИХ редакциях; эта секция лишь добавляет X11-клиенты/диагностику и
 # поэтому доступна только в --full.

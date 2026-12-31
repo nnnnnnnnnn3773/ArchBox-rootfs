@@ -16,6 +16,7 @@ on:
         options:
           - lite
           - full
+          - kde
         default: lite
       runner:
         description: "Раннер: arm24/arm22 = нативный ARM (24.04/22.04); x86-qemu/x86-qemu22 = обычный x86 + QEMU (24.04/22.04, стартует обычно быстрее, сборка медленнее)"

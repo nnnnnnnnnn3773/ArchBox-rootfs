@@ -63,9 +63,10 @@ usage() {
 Редакции (см. packages.txt):
   --lite   [base] + [wayland-desktop]                  (по умолчанию)
   --full   [base] + [wayland-desktop] + [x11-compat] + [full]
+  --kde    [base] + [wayland-desktop] + [kde]          (KDE Plasma поверх lite)
 
 Параметры:
-  --edition lite|full   То же, что --lite/--full.
+  --edition lite|full|kde   То же, что --lite/--full/--kde.
   --out DIR             Каталог rootfs, создаваемый внутри.
                         По умолчанию: <script-dir>/out/rootfs
                         Архив: <DIR>.tar.xz рядом с ним.
@@ -105,19 +106,20 @@ parse_args() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --lite) EDITION="lite" ;;
+            --kde) EDITION="kde" ;;
             --full) EDITION="full" ;;
             --edition)
                 shift
                 [ "$#" -ge 1 ] || die "--edition требует значение (lite или full)"
                 case "$1" in
-                    lite | full) EDITION="$1" ;;
-                    *) die "--edition должно быть lite или full (получено: $1)" ;;
+                    lite | full | kde) EDITION="$1" ;;
+                    *) die "--edition должно быть lite, full или kde (получено: $1)" ;;
                 esac
                 ;;
             --edition=*)
                 case "${1#--edition=}" in
-                    lite | full) EDITION="${1#--edition=}" ;;
-                    *) die "--edition должно быть lite или full (получено: ${1#--edition=})" ;;
+                    lite | full | kde) EDITION="${1#--edition=}" ;;
+                    *) die "--edition должно быть lite, full или kde (получено: ${1#--edition=})" ;;
                 esac
                 ;;
             --force) FORCE=1 ;;
@@ -223,6 +225,7 @@ parse_packages() {
         {
             if (section == "base" || section == "wayland-desktop") print $1
             else if (edition == "full" && (section == "x11-compat" || section == "full")) print $1
+            else if (edition == "kde" && section == "kde") print $1
         }
     ' "$PACKAGES_FILE" | awk '!seen[$0]++'
 }
@@ -242,6 +245,13 @@ load_packages() {
             die "в редакции '$EDITION' отсутствует обязательный пакет '$required' в $PACKAGES_FILE"
         fi
     done
+    if [ "$EDITION" = "kde" ]; then
+        for required in kwin plasma-workspace; do
+            if ! printf '%s\n' "${PACKAGES[@]}" | grep -qx -- "$required"; then
+                die "в редакции 'kde' отсутствует обязательный пакет '$required' в $PACKAGES_FILE"
+            fi
+        done
+    fi
     if [ "$EDITION" = "full" ]; then
         for required in xterm git; do
             if ! printf '%s\n' "${PACKAGES[@]}" | grep -qx -- "$required"; then
