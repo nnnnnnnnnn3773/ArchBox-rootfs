@@ -457,7 +457,7 @@ pacman-key --populate archlinuxarm >/dev/null 2>&1 || true
 df -h / /var/cache/pacman/pkg /tmp 2>/dev/null | head -n 6 || true
 # 2) Build toolchain inside the guest (stays installed; see notes above).
 #    python/python-mako are Mesa's meson-time prerequisites, not in lite.
-pacman -Sy --noconfirm --disable-sandbox --needed base-devel meson ninja python python-mako patch curl xz tar
+pacman -Sy --noconfirm --disable-sandbox --needed base-devel meson ninja python python-mako python-packaging spirv-tools spirv-llvm-translator libclc clang llvm patch curl xz tar
 # 3) Upstream tarball for the pinned version (not the Arch PKGBUILD; the
 #    .tar.xz.sig is NOT verified -- flagged risk, keys are not provisioned).
 work=/tmp/mesa-build
