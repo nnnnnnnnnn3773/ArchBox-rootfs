@@ -424,6 +424,51 @@ EOF
     log "проверен /usr/local/lib (каталог для shim-библиотек)"
 }
 
+provision_desktop() {
+    # Каркас рабочего стола (Wayland/KDE): /dev/shm для POSIX shm (wlroots
+    # keymaps, wayland-клиенты: shm_open -> /dev/shm/...), каталоги X11/ICE
+    # для Xwayland, симлинки DRM/KGSL-устройств телефона (абсолютные цели
+    # разрешаются ядром хоста при открытии из гостя; в образе это просто
+    # симлинки), генерация кешей шрифтов и иконок (первый запуск оболочки
+    # иначе тормозит на их построении).
+    mkdir -p -- /dev/shm /dev/dri /tmp/.X11-unix /tmp/.ICE-unix
+    chmod 1777 /dev/shm /tmp/.X11-unix /tmp/.ICE-unix 2>/dev/null \
+        || warn "chmod 1777 для /dev/shm, /tmp/.X11-unix, /tmp/.ICE-unix не удался (продолжаем)"
+    log "созданы /dev/shm, /tmp/.X11-unix, /tmp/.ICE-unix (1777)"
+
+    # /dev в образе -- обычный каталог без devtmpfs; симлинки на хостовые
+    # устройства нужны вложенному KWin (render node для GBM) и mesa
+    # freedreno Vulkan (KGSL). Существующие не-симлинки не трогаем.
+    local node
+    for node in renderD128 card0; do
+        if [ ! -e "/dev/dri/$node" ] && [ ! -L "/dev/dri/$node" ]; then
+            ln -s -- "/dev/dri/$node" "/dev/dri/$node" \
+                && log "создан симлинк /dev/dri/$node -> /dev/dri/$node (хостовое устройство)" \
+                || warn "не удалось создать симлинк /dev/dri/$node"
+        fi
+    done
+    if [ ! -e /dev/kgsl-3d0 ] && [ ! -L /dev/kgsl-3d0 ]; then
+        ln -s -- /dev/kgsl-3d0 /dev/kgsl-3d0 \
+            && log "создан симлинк /dev/kgsl-3d0 -> /dev/kgsl-3d0 (хостовое устройство KGSL)" \
+            || warn "не удалось создать симлинк /dev/kgsl-3d0"
+    fi
+
+    if command -v fc-cache >/dev/null 2>&1; then
+        fc-cache -f >/dev/null 2>&1 \
+            && log "кеш шрифтов fontconfig построен" \
+            || warn "fc-cache завершился с ошибкой (некритично: построится при первом запуске)"
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        local icon_dir
+        for icon_dir in /usr/share/icons/hicolor /usr/share/icons/breeze /usr/share/icons/breeze-dark; do
+            [ -d "$icon_dir" ] || continue
+            gtk-update-icon-cache -f -t "$icon_dir" >/dev/null 2>&1 \
+                || warn "gtk-update-icon-cache для $icon_dir завершился с ошибкой (некритично)"
+        done
+        log "кеши иконок обновлены, где присутствовали"
+    fi
+}
+
 main() {
     validate_user_name
     require_root
@@ -443,6 +488,7 @@ main() {
     provision_network_files
     provision_dirs
     provision_archbox_skeleton
+    provision_desktop
     log "готово. Следующий шаг внутри гостя (нужна сеть): pacman -Syu"
     log "запустите этот скрипт повторно после обновлений systemd, восстанавливающих 25-systemd-hwdb.hook"
 }

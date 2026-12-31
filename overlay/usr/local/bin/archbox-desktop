@@ -1,0 +1,35 @@
+#!/bin/bash
+# ArchBox KDE Plasma session launcher (modeled on DroidDeck's
+# droiddeck-desktop): prepares the session environment, starts PipeWire
+# (best effort), then runs startplasma-wayland under the session bus.
+# startplasma-wayland (classic boot without systemd) execs plasma_session,
+# which finds kwin_wayland_wrapper via PATH (our /usr/local/bin shim adds
+# the nested-display args) and orchestrates kded6/ksmserver/plasmashell.
+set -u
+export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=KDE DESKTOP_SESSION=plasma
+export KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 KDE_APPLICATIONS_AS_SCOPE=0
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}" GDK_BACKEND=wayland,x11 SDL_VIDEODRIVER=wayland,x11
+export QT_FORCE_STDERR_LOGGING=1
+export SHELL=/bin/bash
+# KWin 6.8 removed QPainter compositing: OpenGL through Zink on Vulkan
+# (guest mesa freedreno/Turnip over the DRM render node + KGSL). Mesa
+# falls back to llvmpipe automatically when no Vulkan device is usable.
+unset LIBGL_ALWAYS_SOFTWARE QT_QUICK_BACKEND
+export KWIN_COMPOSE=O2 MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink LIBGL_KOPPER_DRI2=true
+# Threaded Gallium contexts corrupt KWin's shared-memory buffer uploads
+# (the host then shows black frames); run GL single-threaded, like
+# DroidDeck's kwin shim. No overlay layers either (README there).
+export GALLIUM_THREAD=0
+export KWIN_USE_OVERLAYS=0
+rt="${XDG_RUNTIME_DIR:-/tmp}"
+mkdir -p "$rt" /tmp/.X11-unix /tmp/.ICE-unix 2>/dev/null
+chmod 700 "$rt" 2>/dev/null
+chmod 1777 /tmp/.X11-unix /tmp/.ICE-unix 2>/dev/null
+# Drop stale guest sockets from previous sessions (keep the host's wayland-0).
+find "$rt" -mindepth 1 -maxdepth 1 ! -name 'wayland-0*' -exec rm -rf {} + 2>/dev/null
+export DD_DESKTOP=1
+if command -v pipewire >/dev/null 2>&1; then
+  pipewire >/dev/null 2>&1 &
+  command -v wireplumber >/dev/null 2>&1 && wireplumber >/dev/null 2>&1 &
+fi
+exec /usr/local/bin/archbox-session-bus -- /usr/bin/startplasma-wayland

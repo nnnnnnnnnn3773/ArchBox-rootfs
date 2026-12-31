@@ -1,0 +1,57 @@
+#!/bin/bash
+# ArchBox session-bus launcher (modeled on DroidDeck's droiddeck-session-bus):
+# starts a private dbus-daemon on a socket under XDG_RUNTIME_DIR (host path,
+# so guest bind() works without translation), exports
+# DBUS_SESSION_BUS_ADDRESS for the command, and tears the bus down with it.
+#
+# The daemon runs with the system session.conf transformed at startup:
+# same policy/service dirs, our listen address, and ANONYMOUS auth. Guest
+# processes report fake uid 0 through the loader trap while the kernel
+# sees the app uid, so AUTH EXTERNAL's credential check would reject
+# every guest client ("Not connected to D-Bus server" in QtDBus).
+set -u
+[ "${1:-}" = -- ] && shift
+[ $# -gt 0 ] || { echo "usage: archbox-session-bus [--] COMMAND [ARG...]" >&2; exit 2; }
+command -v dbus-daemon >/dev/null 2>&1 || { unset DBUS_SESSION_BUS_ADDRESS; exec "$@"; }
+bus="${XDG_RUNTIME_DIR:-/tmp}/archbox-bus"
+rm -f "$bus"
+conf="${XDG_RUNTIME_DIR:-/tmp}/archbox-dbus-session.conf"
+if [ -r /usr/share/dbus-1/session.conf ]; then
+  sed -e "s|<listen>[^<]*</listen>|<listen>unix:path=$bus</listen>|" \
+      -e "s|<auth>EXTERNAL</auth>|<auth>ANONYMOUS</auth>\n  <allow_anonymous/>|" \
+      /usr/share/dbus-1/session.conf > "$conf" 2>/dev/null || conf=""
+fi
+if [ -n "$conf" ] && [ -s "$conf" ]; then
+  dbus-daemon --config-file="$conf" --nofork --nopidfile &
+else
+  dbus-daemon --session --address="unix:path=$bus" --nofork --nopidfile &
+fi
+daemon=$!
+stop() {
+  kill "$daemon" 2>/dev/null
+  rm -f "$bus" "$conf"
+}
+trap stop EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# Wait until the bus actually answers (the socket file alone is not enough:
+# clients that connect too early cache a dead connection).
+deadline=$(( $(date +%s%3N) + 5000 ))
+up=0
+while [ "$(date +%s%3N)" -lt "$deadline" ]; do
+  if command -v dbus-send >/dev/null 2>&1; then
+    dbus-send --bus="unix:path=$bus" --reply-timeout=200 --print-reply \
+      --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+      org.freedesktop.DBus.GetId >/dev/null 2>&1 && { up=1; break; }
+  else
+    [ -S "$bus" ] && { up=1; break; }
+  fi
+  kill -0 "$daemon" 2>/dev/null || break
+  sleep 0.05
+done
+if [ "$up" != 1 ]; then
+  echo "archbox-session-bus: the session bus did not start" >&2
+  exit 127
+fi
+DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" "$@"

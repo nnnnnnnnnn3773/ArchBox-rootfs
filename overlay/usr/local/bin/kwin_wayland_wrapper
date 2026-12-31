@@ -1,0 +1,9 @@
+#!/bin/bash
+# ArchBox nested-KWin shim (exact DroidDeck contract): when the desktop
+# session is marked DD_DESKTOP=1, turn the system kwin_wayland_wrapper
+# (found later in PATH) into the nested backend of the app's host
+# compositor (wayland-0), listening for session clients on wayland-1.
+if [ "${DD_DESKTOP:-}" = 1 ]; then
+  set -- --wayland-display wayland-0 --socket wayland-1 --width "${DD_WIDTH:-1920}" --height "${DD_HEIGHT:-1080}" --no-lockscreen "$@"
+fi
+exec /usr/bin/kwin_wayland_wrapper "$@"

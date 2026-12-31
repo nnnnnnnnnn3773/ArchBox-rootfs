@@ -29,6 +29,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 PACKAGES_FILE="$SCRIPT_DIR/packages.txt"
 PROVISION_FILE="$SCRIPT_DIR/provision.sh"
 MESA_KGAL_PATCH_DIR="$SCRIPT_DIR/patches/mesa-kgsl"
+KWIN_PATCH_DIR="$SCRIPT_DIR/patches/kwin"
 DOCKER_IMAGE="${ARCHBOX_DOCKER_IMAGE:-archlinuxarm/aarch64:latest}"
 DOCKER_PLATFORM="${ARCHBOX_DOCKER_PLATFORM:-linux/arm64}"
 
@@ -36,6 +37,7 @@ EDITION="lite"
 FORCE=0
 NO_TAR=0
 WITH_KGAL_MESA=0
+WITH_PATCHED_KWIN=0
 FORCE_DOCKER=0
 IN_DOCKER=0
 MIRROR=""
@@ -125,6 +127,7 @@ parse_args() {
             --force) FORCE=1 ;;
             --no-tar) NO_TAR=1 ;;
             --with-kgal-mesa) WITH_KGAL_MESA=1 ;;
+            --with-patched-kwin) WITH_PATCHED_KWIN=1 ;;
             --docker) FORCE_DOCKER=1 ;;
             --in-docker) IN_DOCKER=1 ;;
             --out)
@@ -298,6 +301,7 @@ run_in_docker() {
     if [ "$FORCE" -eq 1 ]; then inner_args+=(--force); fi
     if [ "$NO_TAR" -eq 1 ]; then inner_args+=(--no-tar); fi
     if [ "$WITH_KGAL_MESA" -eq 1 ]; then inner_args+=(--with-kgal-mesa); fi
+    if [ "$WITH_PATCHED_KWIN" -eq 1 ]; then inner_args+=(--with-patched-kwin); fi
     if [ -n "$MIRROR" ]; then inner_args+=(--mirror "$MIRROR"); fi
 
     log "сборка в Docker-образе $DOCKER_IMAGE (платформа $DOCKER_PLATFORM, privileged)"
@@ -469,7 +473,8 @@ shopt -u nullglob
 meson setup build \
     --prefix=/usr \
     --buildtype=plain \
-    -Dfreedreno-kmds=msm,kgsl
+    -Dfreedreno-kmds=msm,kgsl \
+    -Dvulkan-drivers=freedreno
 meson compile -C build
 meson install -C build
 log_guest "KGAL Mesa installed over /usr in guest (pacman db entry unchanged; pacman -Syu mesa will overwrite)"
@@ -481,6 +486,75 @@ MESA_EOF
     fi
     rm -rf -- "$ROOTFS/tmp/archbox-mesa-patches"
     log "EXPERIMENTAL KGAL Mesa build installed in guest (build toolchain remains in image)"
+}
+
+# build_kwin_in_rootfs -- OPTIONAL (default off, --with-patched-kwin, kde
+# edition only): rebuilds KWin from the upstream tarball of the exact
+# version pacstrap installed, with the nested-desktop patches from
+# patches/kwin/ (copied from DroidDeck: nested scale respect, explicit
+# nested render-node selection, nested scroll-source forwarding), and
+# installs kwin_wayland + libkwin.so over the guest /usr. Modeled on
+# DroidDeck's tools/desktop-kde/build-kwin.sh. The tarball signature is
+# NOT verified (same accepted risk as the KGAL Mesa rebuild).
+build_kwin_in_rootfs() {
+    [ "$WITH_PATCHED_KWIN" -eq 1 ] || return 0
+    [ "$EDITION" = "kde" ] || return 0
+    log "building patched KWin inside the guest (patches/kwin)"
+    [ -d "$KWIN_PATCH_DIR" ] || die "patch dir $KWIN_PATCH_DIR missing"
+    mkdir -p -- "$ROOTFS/tmp/archbox-kwin-patches"
+    cp -a -- "$KWIN_PATCH_DIR"/. "$ROOTFS/tmp/archbox-kwin-patches/"
+    local -a chroot_cmd=()
+    if command -v arch-chroot >/dev/null 2>&1; then
+        chroot_cmd=(arch-chroot "$ROOTFS")
+    else
+        chroot_cmd=(chroot "$ROOTFS")
+    fi
+    if ! "${chroot_cmd[@]}" /bin/bash -s <<'KWIN_EOF'
+set -euo pipefail
+log_guest() { printf '[kwin-patched] %s\n' "$*"; }
+kwin_full="$(pacman -Q kwin | awk '{print $2}')"
+kwin_ver="${kwin_full%%-*}"
+kwin_ver="${kwin_ver#*:}"
+if [ -z "$kwin_ver" ]; then
+    log_guest "ERROR: cannot determine installed kwin version"
+    exit 1
+fi
+log_guest "installed kwin version=$kwin_full (upstream tarball version=$kwin_ver)"
+pacman -Sy --noconfirm --disable-sandbox --needed base-devel cmake ninja extra-cmake-modules curl xz tar patch
+work=/tmp/kwin-build
+rm -rf -- "$work"
+mkdir -p -- "$work"
+cd "$work"
+curl -fLO "https://download.kde.org/stable/plasma/${kwin_ver}/kwin-${kwin_ver}.tar.xz"
+tar -xf "kwin-${kwin_ver}.tar.xz"
+cd "kwin-${kwin_ver}"
+shopt -s nullglob
+for p in /tmp/archbox-kwin-patches/*.patch; do
+    log_guest "applying patch: $p"
+    patch -p1 -i "$p"
+done
+shopt -u nullglob
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBEXECDIR=lib -DCMAKE_SKIP_RPATH=ON -DBUILD_TESTING=OFF
+cmake --build build --target kwin_wayland --parallel "$(nproc)"
+install -m 0755 build/bin/kwin_wayland /usr/bin/kwin_wayland
+lib="$(find build -name "libkwin.so.${kwin_ver}" | head -n 1)"
+if [ -z "$lib" ]; then
+    log_guest "ERROR: libkwin.so.${kwin_ver} not found in build output"
+    exit 1
+fi
+install -m 0755 "$lib" "/usr/lib/libkwin.so.${kwin_ver}"
+grep -aq DROIDDECK_NESTED_SCALE "/usr/lib/libkwin.so.${kwin_ver}" \
+    || { log_guest "ERROR: patched marker missing in libkwin"; exit 1; }
+log_guest "patched KWin installed (/usr/bin/kwin_wayland + libkwin.so.${kwin_ver})"
+rm -rf -- "$work" /tmp/archbox-kwin-patches
+KWIN_EOF
+    then
+        rm -rf -- "$ROOTFS/tmp/archbox-kwin-patches"
+        die "patched KWin build failed (see [kwin-patched] output above); rebuild without --with-patched-kwin for the stock image"
+    fi
+    rm -rf -- "$ROOTFS/tmp/archbox-kwin-patches"
+    log "patched KWin installed in guest"
 }
 
 build_on_host() {
@@ -503,6 +577,10 @@ build_on_host() {
     # pacstrap; returns immediately unless --with-kgal-mesa was passed.
     build_kgal_mesa_in_rootfs
 
+    # Optional (kde edition): patched KWin rebuild (nested scale/render
+    # node/scroll patches); returns unless --with-patched-kwin was passed.
+    build_kwin_in_rootfs
+
     # Гигиена образа перед настройкой:
     #   resolv.conf: удаляем любую копию с хоста, оставленную pacstrap/arch-chroot;
     #     заглушку записывает provision.sh.
@@ -517,6 +595,15 @@ build_on_host() {
     fi
 
     run_provision_in_rootfs
+
+    # Overlay files shipped in the image (session launcher scripts).
+    if [ -d "$SCRIPT_DIR/overlay" ]; then
+        cp -a -- "$SCRIPT_DIR/overlay"/. "$ROOTFS"/
+        chmod 0755 "$ROOTFS/usr/local/bin/archbox-session-bus" \
+            "$ROOTFS/usr/local/bin/archbox-desktop" \
+            "$ROOTFS/usr/local/bin/kwin_wayland_wrapper" 2>/dev/null || true
+        log "overlay установлен в образ (archbox-session-bus, archbox-desktop, kwin_wayland_wrapper)"
+    fi
 
     # arch-chroot копирует resolv.conf хоста в гостя перед
     # запуском provision.sh, а provision.sh сохраняет существующий
@@ -562,6 +649,9 @@ log_summary() {
     fi
     if [ "$WITH_KGAL_MESA" -eq 1 ]; then
         log "ЭКСПЕРИМЕНТАЛЬНО: собран Mesa KGAL (-Dfreedreno-kmds=msm,kgsl); pacman -Syu mesa в госте перезапишет его стоковым"
+    fi
+    if [ "$WITH_PATCHED_KWIN" -eq 1 ] && [ "$EDITION" = "kde" ]; then
+        log "установлен патченый KWin (patches/kwin: nested scale/render node/scroll)"
     fi
     log "гость-пользователь 'archbox' готов; при первой загрузке нужна сеть для: pacman -Syu"
 }
